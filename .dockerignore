@@ -8,6 +8,9 @@ build/
 *.o
 *.exe
 compile_commands.json
+__pycache__/
+*.py[cod]
+.pytest_cache/
 .DS_Store
 *.swp
 *.swo

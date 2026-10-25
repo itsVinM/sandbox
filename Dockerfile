@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM base AS native
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build libseccomp-dev \
+        python3 python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY CMakeLists.txt ./

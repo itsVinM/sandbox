@@ -1,8 +1,9 @@
 # devops-sandbox
 
 A C++20 job-execution daemon. It pulls untrusted shell commands off a
-Redis-backed queue, runs each one isolated in a Linux sandbox, and reports back
-exit code, duration and streamed output.
+broker-backed queue, runs each one isolated in a Linux sandbox, and reports back
+exit code, duration and streamed output. The broker wire format is a small
+length-prefixed binary protocol over TCP — see [Client protocol](#client-protocol).
 
 Linux-only host. On macOS and Windows the `Sandbox` API compiles but `run()`
 returns an explicit "not supported" error.
@@ -39,7 +40,7 @@ As implemented in `src/main.cpp`:
 | Component           | Role                                                          |
 | ------------------- | ------------------------------------------------------------- |
 | `Sandbox`           | clone/cgroup/seccomp execution engine                         |
-| `RedisClient`       | minimal RESP client + command helpers                         |
+| `RedisClient`       | binary broker client + command helpers                        |
 | `MetricsServer`     | Prometheus text on `/metrics`                                 |
 | `HealthMonitor`     | periodic checks (redis, sandbox, resources)                   |
 | `LogAggregator`     | structured log sink                                            |
@@ -52,9 +53,12 @@ As implemented in `src/main.cpp`:
 - `CAP_SYS_ADMIN` (for the namespaces) and write access to the cgroup tree — run
   as root or with `--privileged`
 - libseccomp, CMake ≥ 3.20, a C++20 compiler
+- Python 3.10+ with pytest for `tests/python` (already installed in the Docker
+  `native` stage)
 
-No Redis library needed: `RedisClient` speaks RESP over a plain socket, so
-libseccomp is the only link-time dependency beyond libc, libstdc++ and pthreads.
+No Redis library needed: the daemon speaks a small length-prefixed binary
+protocol over TCP. A dependency-free mock broker lives in
+`tests/python/mock_redis.py`, so tests and demos need no external service.
 
 ## Build & run
 
@@ -67,18 +71,23 @@ The last stage is `runtime`, so that is what a bare `docker build` tags. It
 copies the binary out of `native`, so ctest has already run by then and a failing
 test fails the build.
 
-Bare metal:
+Bare metal — start the mock broker with one queued command, then the daemon:
 
 ```sh
+# terminal 1
+python3 tests/python/mock_redis.py --port 1234 \
+    --demo-job "printf 'hello from the sandbox\n'"
+
+# terminal 2 (Linux, with the privileges the sandbox needs)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/sandbox --host 127.0.0.1 --port 1234 --id sandbox-1
+./build/sandbox --host 127.0.0.1 --port 1234 --id sandbox-1 --no-seccomp
 ```
 
 | Flag                  | Description                                    | Default         |
 | --------------------- | ---------------------------------------------- | --------------- |
-| `-h, --host`          | Redis host                                     | `127.0.0.1`     |
-| `-p, --port`          | Redis port                                     | `1234`          |
+| `-h, --host`          | Broker host                                    | `127.0.0.1`     |
+| `-p, --port`          | Broker port                                    | `1234`          |
 | `-i, --id`            | Sandbox worker ID                              | `cpp-sandbox-1` |
 | `-t, --type`          | Target type; `network` sets `enable_network`   | `local`         |
 | `-m, --metrics-port`  | Prometheus port                                | `9090`          |
@@ -102,21 +111,36 @@ cmake --build build
 
 ## Client protocol
 
-The daemon talks over its Redis connection; a Redis-side shim is expected to
-implement these:
+The daemon talks to a broker over TCP. The wire format is **not RESP** — it is a
+length-prefixed binary protocol:
+
+```
+request:   u32 frame_len | u32 nargs | (u32 arg_len | arg_bytes) * nargs
+response:  u32 frame_len | tag | payload
+```
+
+All integers are little-endian. `frame_len` counts the bytes after itself.
+Response tags are `0` nil, `1` error (`i32 code`, `u32 msg_len`, message), `2`
+string (`u32 len`, bytes), `3` int (`i64`), `4` double (`f64`), and `5` array
+(`u32 count`, values). `RedisClient` is the legacy name for the client class.
+
+The commands are:
 
 | Command                              | Meaning                                                          |
 | ------------------------------------ | ---------------------------------------------------------------- |
 | `job next`                           | Pop next job: `[job_id, job_name, target, command, …]` (≥5 fields) or nil |
-| `job status <id>`                    | Query job state                                                  |
+| `job status <id>`                    | Query job state (returns the state string)                       |
 | `job result <id> <exit> <ms>`        | Record completion                                                |
 | `job log <id> <line>`                | Append a log line (truncated to 1000 chars)                      |
 | `sandbox register <id> <type> <addr>`| Register as a worker                                             |
 | `sandbox claim <id> <job id>`        | Claim a job                                                      |
 | `sandbox release <id>`               | Free the worker                                                  |
 
-`RedisClient` also exposes the core RESP helpers directly: `SET`, `GET`, `DEL`,
-`LPUSH`, `RPOP`, `LRANGE`, `LLEN`.
+`RedisClient` also exposes Redis-style helpers: `SET`, `GET`, `DEL`, `LPUSH`,
+`RPOP`, `LRANGE`, `LLEN`.
+
+`tests/python/mock_redis.py` implements the whole subset above and can run
+standalone. It is a test double, not a production queue.
 
 ## Tests
 
@@ -124,7 +148,7 @@ Compile-time checks are Docker build stages, so a green build is a green test:
 
 ```sh
 docker compose build                    # native build + ctest
-docker compose run --rm test            # functional: real namespaces/cgroup/seccomp
+docker compose run --rm test            # functional: namespaces/cgroups/seccomp + pytest
 docker compose --profile matrix build   # both cross-compile checks
 ```
 
@@ -132,6 +156,19 @@ docker compose --profile matrix build   # both cross-compile checks
 be asserted at build time, so that one check has to run. The script is baked
 into the image rather than bind-mounted, so pass `--build` after editing it:
 `docker compose run --rm --build test`.
+
+The pytest suite can also run directly on the host:
+
+```sh
+python3 -m pip install -r tests/python/requirements.txt
+python3 -m pytest tests/python -v
+```
+
+`test_mock_redis.py` exercises the broker protocol and runs on any platform.
+`test_daemon.py` builds the daemon and runs it against the mock broker. On Linux
+with sandbox privileges, set `SANDBOX_REQUIRE_EXEC=1` to require jobs to really
+execute; without it, the test tolerates the documented non-Linux stub (exit
+code `-1`) while still checking register → claim → log → result → release.
 
 ## Layout
 
@@ -142,6 +179,7 @@ compose.yaml     the runtime, the functional test, the matrix
 include/         the nine public headers
 src/             the daemon, the sandbox engine, the sidecars
 tests/           unit tests, cross-compile fixture, functional test
+tests/python/    mock broker + pytest protocol/daemon suites
 ```
 
 ## Known limitations

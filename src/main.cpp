@@ -25,8 +25,8 @@ static void signal_handler(int) {
 static void print_usage(const char* prog) {
     std::cerr << std::format(
         "Usage: {} [options]\n"
-        "  -h, --host HOST       Redis host (default: 127.0.0.1)\n"
-        "  -p, --port PORT       Redis port (default: 1234)\n"
+        "  -h, --host HOST       Broker host (default: 127.0.0.1)\n"
+        "  -p, --port PORT       Broker port (default: 1234)\n"
         "  -i, --id ID           Sandbox ID (default: cpp-sandbox-1)\n"
         "  -t, --type TYPE       Target type (default: local)\n"
         "  -m, --metrics-port    Prometheus port (default: 9090)\n"
@@ -192,7 +192,7 @@ int main(int argc, char* argv[]) {
                                  host, port, conn.error().message);
         return 1;
     }
-    std::cout << "[sandbox] connected to Redis\n";
+    std::cout << "[sandbox] connected to broker\n";
 
     auto reg = redis.sandbox_register(sandbox_id, target_type,
                                       std::format("{}:{}", host, port));

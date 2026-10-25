@@ -48,7 +48,8 @@ jobs:
     # cgroup v2 writes for real. Not a container job: GitHub's own container
     # runners cannot grant the privileges the sandbox needs, so this runs the
     # compose service on the VM and lets Docker do the privilege escalation.
-    name: functional (namespaces, cgroups v2, seccomp)
+    # tests/test_linux.sh also runs the pytest mock-broker + daemon e2e suite.
+    name: functional (namespaces, cgroups v2, seccomp, pytest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
