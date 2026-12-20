@@ -4,9 +4,10 @@
 #include <map>
 #include <functional>
 #include <thread>
-#include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <chrono>
+#include <stop_token>
 
 namespace devops {
 
@@ -34,14 +35,15 @@ public:
     int unhealthy_count() const;
 
 private:
-    void monitor_loop();
+    void monitor_loop(std::stop_token stop);
 
     std::map<std::string, HealthCheckFn> checks_;
     mutable std::mutex mutex_;
     std::map<std::string, HealthStatus> statuses_;
     uint32_t interval_ms_ = 5000;
-    std::thread thread_;
-    std::atomic<bool> running_{false};
+    std::mutex wait_mutex_;
+    std::condition_variable_any wait_cv_;
+    std::jthread thread_;
 };
 
 } // namespace devops

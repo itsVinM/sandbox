@@ -1,4 +1,5 @@
 #include <log_aggregator.hpp>
+#include <bounded_history.hpp>
 #include <chrono>
 #include <algorithm>
 
@@ -14,10 +15,7 @@ static uint64_t now_ms() {
 
 void LogAggregator::push(const std::string& source, const std::string& level, const std::string& message) {
     std::lock_guard lock(mutex_);
-    entries_.push_back({now_ms(), source, level, message});
-    while (entries_.size() > max_entries_) {
-        entries_.pop_front();
-    }
+    append_bounded(entries_, LogEntry{now_ms(), source, level, message}, max_entries_);
 }
 
 void LogAggregator::push_raw(const std::string& source, const std::string& raw_line) {

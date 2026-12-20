@@ -2,12 +2,14 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <thread>
-#include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <unordered_map>
+#include <stop_token>
 #include <sys/types.h>
 
 namespace devops {
@@ -72,17 +74,18 @@ public:
     bool set_limit(const ResourceLimits& limits);
 
 private:
-    void monitor_loop();
+    void monitor_loop(std::stop_token stop, uint32_t interval_ms);
     ResourceUsage read_usage() const;
     void check_alerts(const ResourceUsage& usage);
 
     pid_t target_pid_;
     ResourceLimits limits_;
-    std::atomic<bool> running_{false};
-    std::thread monitor_thread_;
+    std::mutex wait_mutex_;
+    std::condition_variable_any wait_cv_;
+    std::jthread monitor_thread_;
 
     mutable std::mutex history_mutex_;
-    std::vector<HistoryEntry> history_;
+    std::deque<HistoryEntry> history_;
 
     std::function<void(const ResourceAlert&)> alert_callback_;
 

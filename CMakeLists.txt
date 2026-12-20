@@ -7,7 +7,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_executable(sandbox
     src/main.cpp
-    src/redis_client.cpp
     src/sandbox.cpp
     src/seccomp.cpp
     src/metrics.cpp

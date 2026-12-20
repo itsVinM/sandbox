@@ -65,7 +65,7 @@ std::string MetricsExporter::render_prometheus() const {
 
     for (const auto& [name, metrics] : grouped) {
         if (!metrics.empty()) {
-            ss << "# HELP " << name << " redisops metric\n";
+            ss << "# HELP " << name << " sandbox metric\n";
             ss << "# TYPE " << name << " " << type_str(metrics[0]->type) << "\n";
         }
         for (const auto* m : metrics) {

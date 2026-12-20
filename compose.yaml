@@ -1,8 +1,8 @@
 # The sandbox's runtime, functional tests and cross-compile matrix.
 #
-#   docker compose build                  # daemon image (runs ctest while building)
+#   docker compose build                  # CLI image (runs ctest while building)
 #   docker compose run --rm test          # functional: real namespaces/cgroups/seccomp
-#   docker compose run --rm daemon --help
+#   docker compose run --rm sandbox --help
 #
 # One file, and no source bind mount: the image is built from the sources, so a
 # green build is a real result. Mount the tree only when you want an edit-build
@@ -11,9 +11,8 @@
 name: devops-sandbox
 
 services:
-  # The daemon. Requires a Redis endpoint to poll for jobs:
-  #   docker compose run --rm daemon --host redis --port 6379
-  daemon:
+  # Direct command-line interface.
+  sandbox:
     build:
       context: .
       target: runtime
@@ -34,8 +33,6 @@ services:
     privileged: true
     working_dir: /src
     command: ["bash", "tests/test_linux.sh"]
-    # Compose has no healthcheck for one-shot jobs, but the daemon benefits:
-    # the metrics endpoint is the cheapest liveness signal it exposes.
     profiles: ["functional"]
 
   # Cross-compile checks. Expressed as services so `docker compose build` covers

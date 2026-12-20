@@ -1,4 +1,5 @@
 #include <resource_monitor.hpp>
+#include <bounded_history.hpp>
 #include <format>
 #include <iostream>
 #include <fstream>
@@ -23,20 +24,18 @@ ResourceMonitor::~ResourceMonitor() {
 }
 
 bool ResourceMonitor::start(uint32_t interval_ms) {
-    if (running_) return false;
-
-    running_ = true;
-    monitor_thread_ = std::thread(&ResourceMonitor::monitor_loop, this);
+    if (monitor_thread_.joinable()) return false;
+    monitor_thread_ = std::jthread([this, interval_ms](std::stop_token stop) {
+        monitor_loop(stop, interval_ms);
+    });
     return true;
 }
 
 bool ResourceMonitor::stop() {
-    if (!running_) return true;
-
-    running_ = false;
-    if (monitor_thread_.joinable()) {
-        monitor_thread_.join();
-    }
+    if (!monitor_thread_.joinable()) return true;
+    monitor_thread_.request_stop();
+    wait_cv_.notify_all();
+    monitor_thread_.join();
     return true;
 }
 
@@ -160,25 +159,22 @@ void ResourceMonitor::check_alerts(const ResourceUsage& usage) {
     }
 }
 
-void ResourceMonitor::monitor_loop() {
-    while (running_) {
+void ResourceMonitor::monitor_loop(std::stop_token stop, uint32_t interval_ms) {
+    while (!stop.stop_requested()) {
         auto usage = read_usage();
 
         {
             std::lock_guard<std::mutex> lock(history_mutex_);
-            history_.push_back({usage, static_cast<double>(
+            append_bounded(history_, HistoryEntry{usage, static_cast<double>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count())});
-
-            // Keep only last 1000 entries
-            if (history_.size() > 1000) {
-                history_.erase(history_.begin());
-            }
+                    std::chrono::steady_clock::now().time_since_epoch()).count())}, 1000);
         }
 
         check_alerts(usage);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        std::unique_lock lock(wait_mutex_);
+        wait_cv_.wait_for(lock, stop, std::chrono::milliseconds(interval_ms),
+                          [] { return false; });
     }
 }
 
@@ -194,9 +190,12 @@ std::vector<ResourceMonitor::HistoryEntry> ResourceMonitor::get_history(uint32_t
     std::lock_guard<std::mutex> lock(history_mutex_);
     std::vector<HistoryEntry> result;
     size_t start = history_.size() > last_n ? history_.size() - last_n : 0;
-    result.reserve(last_n);
-    for (size_t i = start; i < history_.size(); i++) {
-        result.push_back(history_[i]);
+    result.reserve(history_.size() - start);
+    size_t index = 0;
+    for (const auto& entry : history_) {
+        if (index++ >= start) {
+            result.push_back(entry);
+        }
     }
     return result;
 }

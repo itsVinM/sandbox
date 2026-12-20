@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 
+#include "bounded_history.hpp"
 #include "log_aggregator.hpp"
 #include "metrics.hpp"
 
@@ -37,6 +38,24 @@ TEST(metrics_json_render_contains_series) {
 }
 
 // ── LogAggregator ────────────────────────────────────────────────────────
+
+TEST(bounded_history_keeps_newest_entries) {
+    std::deque<int> entries;
+    devops::append_bounded(entries, 1, 2);
+    devops::append_bounded(entries, 2, 2);
+    devops::append_bounded(entries, 3, 2);
+
+    ASSERT_EQ(entries.size(), 2u);
+    ASSERT_EQ(entries.front(), 2);
+    ASSERT_EQ(entries.back(), 3);
+}
+
+TEST(bounded_history_zero_capacity_stays_empty) {
+    std::deque<int> entries;
+    devops::append_bounded(entries, 1, 0);
+
+    ASSERT_TRUE(entries.empty());
+}
 
 TEST(log_push_and_count) {
     devops::LogAggregator log;

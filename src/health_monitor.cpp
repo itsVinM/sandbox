@@ -13,18 +13,23 @@ void HealthMonitor::register_check(const std::string& id, HealthCheckFn fn) {
 }
 
 void HealthMonitor::set_interval_ms(uint32_t ms) {
-    interval_ms_ = ms;
+    {
+        std::lock_guard lock(mutex_);
+        interval_ms_ = ms;
+    }
+    wait_cv_.notify_all();
 }
 
 void HealthMonitor::start() {
-    if (running_) return;
-    running_ = true;
-    thread_ = std::thread(&HealthMonitor::monitor_loop, this);
+    if (thread_.joinable()) return;
+    thread_ = std::jthread([this](std::stop_token stop) { monitor_loop(stop); });
 }
 
 void HealthMonitor::stop() {
-    running_ = false;
-    if (thread_.joinable()) thread_.join();
+    if (!thread_.joinable()) return;
+    thread_.request_stop();
+    wait_cv_.notify_all();
+    thread_.join();
 }
 
 std::vector<HealthStatus> HealthMonitor::get_all() const {
@@ -51,28 +56,36 @@ int HealthMonitor::unhealthy_count() const {
     return count;
 }
 
-void HealthMonitor::monitor_loop() {
-    while (running_) {
-        std::lock_guard lock(mutex_);
-        auto now = std::chrono::steady_clock::now();
+void HealthMonitor::monitor_loop(std::stop_token stop) {
+    while (!stop.stop_requested()) {
+        std::map<std::string, HealthCheckFn> checks;
+        uint32_t interval_ms;
+        {
+            std::lock_guard lock(mutex_);
+            checks = checks_;
+            interval_ms = interval_ms_;
+        }
 
-        for (auto& [id, fn] : checks_) {
+        auto now = std::chrono::steady_clock::now();
+        for (const auto& [id, fn] : checks) {
+            if (stop.stop_requested()) return;
             std::string msg;
             bool healthy = fn(msg);
 
-            statuses_[id] = {
-                id,
-                healthy,
-                msg.empty() ? (healthy ? "ok" : "unhealthy") : msg,
-                now
-            };
+            {
+                std::lock_guard lock(mutex_);
+                statuses_[id] = {
+                    id,
+                    healthy,
+                    msg.empty() ? (healthy ? "ok" : "unhealthy") : msg,
+                    now
+                };
+            }
         }
 
-        // Sleep in small increments to allow quick shutdown
-        lock.~lock_guard();
-        for (int i = 0; i < interval_ms_ / 100 && running_; i++) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
+        std::unique_lock lock(wait_mutex_);
+        wait_cv_.wait_for(lock, stop, std::chrono::milliseconds(interval_ms),
+                          [] { return false; });
     }
 }
 

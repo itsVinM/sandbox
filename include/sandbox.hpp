@@ -2,13 +2,14 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 #include <sys/types.h>
 
 namespace devops {
 
 struct SandboxConfig {
     std::string id;
-    std::string rootfs = "/";
+    std::string rootfs;
     uint64_t memory_limit_bytes = 256 * 1024 * 1024;  // 256 MB
     uint32_t cpu_quota_us = 100000;                     // 100ms per 100ms period
     uint32_t cpu_period_us = 100000;
@@ -29,7 +30,7 @@ public:
     Sandbox(SandboxConfig config);
     ~Sandbox();
 
-    // Run a command in the sandbox, call output_fn with each line of output
+    // Run a command in the sandbox and forward output chunks to output_fn.
     ExecResult run(const std::string& command, const std::vector<std::string>& args,
                    std::function<void(const std::string&)> output_fn = nullptr);
 
@@ -38,6 +39,7 @@ private:
 
     SandboxConfig config_;
     std::string cgroup_path_;
+    bool cgroup_created_ = false;
     pid_t child_pid_ = -1;
     int pipe_fd_[2] = {-1, -1};
 };

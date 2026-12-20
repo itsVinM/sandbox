@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # -----------------------------------------------------------------------------
-# Native toolchain: builds the daemon and its unit tests.
+# Native toolchain: builds the CLI and its unit tests.
 FROM base AS native
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build libseccomp-dev \
@@ -83,16 +83,12 @@ RUN zig c++ -target x86_64-macos -O2 -std=c++20 -I include -c cross_stub_main.cp
 FROM ubuntu:24.04 AS runtime
 LABEL org.opencontainers.image.title="devops-sandbox" \
       org.opencontainers.image.description="Linux process sandbox: namespaces, cgroups v2, seccomp-BPF" \
-      org.opencontainers.image.source="https://github.com/itsVinM/redisops"
+      org.opencontainers.image.source="https://github.com/itsVinM/sandbox_cpp20"
 
 RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /usr/sbin/nologin sandbox
 COPY --from=native /src/build/sandbox /usr/local/bin/sandbox
-USER sandbox
-# The daemon polls Redis for jobs, so it needs a reachable endpoint; the default
-# is the compose service name. Runs unprivileged by default — the privileges in
-# question belong to the *child* processes it isolates, which is what
-# `compose.test` exercises.
+# Running commands requires a mounted rootfs, cgroup v2 access, and Linux
+# namespace support. Grant only the host-specific privileges needed at runtime.
 ENTRYPOINT ["/usr/local/bin/sandbox"]
 CMD ["--help"]
