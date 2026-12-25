@@ -1,54 +1,44 @@
 # sandbox
 
-A C++20 Linux command runner that executes programs inside kernel-isolated
-containers. It takes a command directly on the CLI; it does not depend on a
-broker or Redis.
+[![CI](https://github.com/itsVinM/sandbox_cpp20/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/itsVinM/sandbox_cpp20/actions/workflows/ci.yml)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat&logo=cplusplus&logoColor=white)
+![Linux](https://img.shields.io/badge/platform-Linux-FCC624?style=flat&logo=linux&logoColor=black)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
+
+A C++20 Linux command runner that executes programs inside kernel-isolated containers. It takes a command directly on the CLI; it does not depend on a broker or Redis.
 
 ## Isolation
-- **Namespaces**: User, PID, mount, IPC, UTS, and network namespaces
-- **cgroups v2**: Enforced memory, CPU, and process-count limits
-- **Filesystem**: Executes inside a required root filesystem and mounts a
-  private `/proc`
-- **seccomp BPF**: A syscall allowlist is installed before executing the command
-- **Networking**: Isolated by default; `--host-network` shares the host network
 
-This uses Linux kernel container isolation, not a hardware virtual machine. Run
-it on Linux; on macOS, use a Linux VM to host the sandbox.
+| Layer | Implementation |
+|---|---|
+| Namespaces | User, PID, mount, IPC, UTS, and network |
+| cgroups v2 | Memory, CPU, and process-count limits |
+| Filesystem | Required root filesystem with a private `/proc` |
+| seccomp BPF | Syscall allowlist installed before execution |
+| Networking | Isolated by default; `--host-network` shares the host network |
 
-## Quick Start
+This uses Linux kernel container isolation, not a hardware VM. Run it on Linux; on macOS, use a Linux VM.
+
+## Quick start
+
+Requires Linux with cgroup v2 at `/sys/fs/cgroup`, user namespaces enabled, permission to configure cgroups, libseccomp, CMake ≥ 3.20, and a C++20 compiler.
+
 ```sh
-# Build
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-
-# Run unit tests
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
 ctest --test-dir build --output-on-failure
 
-# Prepare a minimal Linux root filesystem with /bin/sh and /proc.
-# (Use any trusted distro rootfs; for example, an extracted Debian minbase.)
+# Rootfs must contain /bin/sh and its runtime dependencies.
 sudo mkdir -p ./rootfs/proc
-
-# Run a command directly (requires cgroup v2 and Linux namespace support)
 sudo ./build/sandbox --rootfs ./rootfs -- /bin/sh -c 'echo hello'
 ```
 
-## Code Layout
-- `include/`: Public types and component interfaces
-- `src/`: CLI entry point and implementations for sandboxing, monitoring,
-  metrics, and process supervision
+Commands run directly; pass `/bin/sh -c '...'` only when shell interpretation is needed. The Dockerfile and Compose configuration provide reproducible builds and privileged Linux integration tests.
+
+## Layout
+
+- `include/`: public types and component interfaces
+- `src/`: CLI and sandboxing, monitoring, metrics, and process supervision
 - `tests/`: C++ unit/smoke tests and CLI integration tests
 
-Reusable bounded-history handling is templated. Background health and resource
-polling uses stoppable `std::jthread`s.
-
-## Requirements
-- Linux with cgroup v2 at `/sys/fs/cgroup`, user namespaces enabled, and
-  permission to configure cgroups
-- libseccomp, CMake ≥ 3.20, C++20 compiler
-
-## Notes
-- Commands are executed directly; pass `/bin/sh -c '...'` only when shell
-  interpretation is needed.
-- The root filesystem must be a separate directory containing the command and
-  its runtime dependencies, plus an existing `proc/` directory.
-- Dockerfile and Compose configuration provide reproducible builds and
-  privileged Linux integration tests.
+For architecture, the source map, CI, and Docker matrix, see [docs/development.md](docs/development.md).
